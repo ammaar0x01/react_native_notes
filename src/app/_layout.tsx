@@ -412,7 +412,7 @@ import {
   useRouter,
   usePathname,
 } from "expo-router";
-import * as SplashScreen from "expo-splash-screen";
+// import * as SplashScreen from "expo-splash-screen";
 import {
   useColorScheme,
   Platform,
@@ -429,15 +429,15 @@ import { File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
 
 import "@/global";
-import { AnimatedSplashOverlay } from "@/components/animated-icon";
+// import { AnimatedSplashOverlay } from "@/components/animated-icon";
 import { Analytics } from "@/components/analytics";
 import WeeklyBackupModal from "@/components/weekly-backup-modal";
 import { shouldPromptWeeklyBackup } from "@/utils/dataExport";
 import { STORAGE_KEYS } from "@/constants/storage";
 
-if (Platform.OS !== "web") {
-  SplashScreen.preventAutoHideAsync().catch(() => {});
-}
+// if (Platform.OS !== "web") {
+//   SplashScreen.preventAutoHideAsync().catch(() => {});
+// }
 
 interface NavItemProps {
   icon: React.ReactNode;
@@ -682,7 +682,7 @@ export default function Layout() {
 
   return (
     <ThemeProvider value={colorScheme === "dark" ? DarkTheme : DefaultTheme}>
-      <AnimatedSplashOverlay />
+      {/* <AnimatedSplashOverlay /> */}
       <Analytics />
 
       <View

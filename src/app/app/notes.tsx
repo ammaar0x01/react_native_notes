@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   StyleSheet,
   Text,
@@ -16,14 +16,19 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Head from 'expo-router/head';
+import {
+  ExpoSpeechRecognitionModule,
+  useSpeechRecognitionEvent,
+} from 'expo-speech-recognition';
 
-import { LinkifiedText, HorizontalScrollBar } from '@/components/text-helpers';
-// -------------------------------------------
+import { HorizontalScrollBar } from '@/components/text-helpers';
 
 const STORAGE_KEY = '@notes_app_data';
 const FOLDERS_STORAGE_KEY = '@notes_app_folders';
 
-// Theme Palette
+const PREFERRED_LANG = 'en-ZA';
+const FALLBACK_LANG = 'en-US';
+
 const COLORS = {
   bg: '#0F1115',
   surface: '#1A1D24',
@@ -32,7 +37,7 @@ const COLORS = {
   textPrimary: '#FFFFFF',
   textSecondary: '#9CA3AF',
   textMuted: '#6B7280',
-  accent: '#F59E0B', 
+  accent: '#F59E0B',
   accentText: '#111827',
   danger: '#EF4444',
 };
@@ -69,17 +74,209 @@ export default function NotesScreen() {
   const [content, setContent] = useState<string>('');
   const [noteFolderId, setNoteFolderId] = useState<string | null>(null);
 
+  // Speech-to-Text state & refs
+  const [isListening, setIsListening] = useState<boolean>(false);
+  const baseContentRef = useRef<string>('');
+  const webRecognitionRef = useRef<any>(null);
+  const activeLangRef = useRef<string>(PREFERRED_LANG);
+
   // Folder Create/Edit Modal State
   const [folderModalVisible, setFolderModalVisible] = useState<boolean>(false);
   const [editingFolder, setEditingFolder] = useState<Folder | null>(null);
   const [folderNameInput, setFolderNameInput] = useState<string>('');
 
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const horizontalPadding = width >= 768 ? 40 : 20;
+  const noteModalMaxHeight = Math.min(height * 0.85, 680);
+  const noteBodyHeight = Math.min(Math.max(height * 0.3, 170), 320);
 
   useEffect(() => {
     loadData();
   }, []);
+
+  useSpeechRecognitionEvent('start', () => {
+    setIsListening(true);
+  });
+
+  useSpeechRecognitionEvent('end', () => {
+    setIsListening(false);
+  });
+
+  useSpeechRecognitionEvent('result', (event) => {
+    const transcript = event.results[0]?.transcript?.trim();
+    if (!transcript) return;
+
+    const prefix = baseContentRef.current.trim();
+    setContent(prefix ? `${prefix} ${transcript}` : transcript);
+  });
+
+  useSpeechRecognitionEvent('error', (event) => {
+    console.warn('Speech recognition error:', event.error, event.message);
+
+    // Retry once with fallback locale if native recognizer rejects en-ZA
+    if (
+      Platform.OS !== 'web' &&
+      activeLangRef.current === PREFERRED_LANG &&
+      (event.error === 'language-not-supported' ||
+        event.message?.toLowerCase().includes('language'))
+    ) {
+      activeLangRef.current = FALLBACK_LANG;
+      ExpoSpeechRecognitionModule.start({
+        lang: FALLBACK_LANG,
+        interimResults: true,
+        continuous: true,
+      });
+      return;
+    }
+
+    setIsListening(false);
+    const message =
+      event.message || 'Could not capture speech. Check microphone permissions.';
+    if (Platform.OS === 'web') {
+      window.alert(message);
+    } else {
+      Alert.alert('Speech Recognition', message);
+    }
+  });
+
+  const resolveNativeLocale = async (): Promise<string> => {
+    try {
+      if (typeof ExpoSpeechRecognitionModule.getSupportedLocales === 'function') {
+        const result = await ExpoSpeechRecognitionModule.getSupportedLocales({});
+        const supported = [
+          ...(result?.locales ?? []),
+          ...(result?.installedLocales ?? []),
+        ].map((loc) => loc.toLowerCase().replace('_', '-'));
+
+        if (supported.length > 0 && !supported.includes(PREFERRED_LANG.toLowerCase())) {
+          return FALLBACK_LANG;
+        }
+      }
+    } catch (error) {
+      console.warn('Could not query supported locales, trying en-ZA first:', error);
+    }
+    return PREFERRED_LANG;
+  };
+
+  const startWebRecognition = (
+    SpeechRecognitionCtor: any,
+    lang: string,
+    allowFallback: boolean
+  ) => {
+    try {
+      const recognition = new SpeechRecognitionCtor();
+      recognition.lang = lang;
+      recognition.interimResults = true;
+      recognition.continuous = true;
+      activeLangRef.current = lang;
+
+      recognition.onstart = () => setIsListening(true);
+      recognition.onend = () => setIsListening(false);
+
+      recognition.onerror = (event: any) => {
+        console.warn(`Web speech error (${lang}):`, event?.error);
+
+        if (
+          allowFallback &&
+          lang === PREFERRED_LANG &&
+          event?.error === 'language-not-supported'
+        ) {
+          startWebRecognition(SpeechRecognitionCtor, FALLBACK_LANG, false);
+          return;
+        }
+
+        setIsListening(false);
+        window.alert(
+          'Could not capture speech. Check microphone permissions and HTTPS.'
+        );
+      };
+
+      recognition.onresult = (event: any) => {
+        const transcript = Array.from(event.results || [])
+          .map((res: any) => res?.[0]?.transcript || '')
+          .join(' ')
+          .trim();
+        if (!transcript) return;
+
+        const prefix = baseContentRef.current.trim();
+        setContent(prefix ? `${prefix} ${transcript}` : transcript);
+      };
+
+      webRecognitionRef.current = recognition;
+      recognition.start();
+    } catch (error) {
+      if (allowFallback && lang === PREFERRED_LANG) {
+        startWebRecognition(SpeechRecognitionCtor, FALLBACK_LANG, false);
+        return;
+      }
+      console.error('Failed to start web speech recognition:', error);
+      setIsListening(false);
+      window.alert('Unable to start speech-to-text in this browser.');
+    }
+  };
+
+  const stopDictation = () => {
+    try {
+      if (Platform.OS === 'web') {
+        webRecognitionRef.current?.stop();
+      } else {
+        ExpoSpeechRecognitionModule.stop();
+      }
+    } catch (error) {
+      console.error('Failed to stop speech recognition:', error);
+    } finally {
+      setIsListening(false);
+    }
+  };
+
+  const handleToggleDictation = async () => {
+    if (isListening) {
+      stopDictation();
+      return;
+    }
+
+    if (Platform.OS === 'web') {
+      const SpeechRecognitionCtor =
+        (window as any).SpeechRecognition ||
+        (window as any).webkitSpeechRecognition;
+
+      if (!SpeechRecognitionCtor) {
+        window.alert(
+          'Speech recognition is not supported in this browser. Try Chrome, Edge, or Safari.'
+        );
+        return;
+      }
+
+      baseContentRef.current = content;
+      startWebRecognition(SpeechRecognitionCtor, PREFERRED_LANG, true);
+      return;
+    }
+
+    try {
+      const permission =
+        await ExpoSpeechRecognitionModule.requestPermissionsAsync();
+      if (!permission.granted) {
+        Alert.alert(
+          'Permission Required',
+          'Microphone and speech recognition permissions are required to dictate notes.'
+        );
+        return;
+      }
+
+      const selectedLang = await resolveNativeLocale();
+      activeLangRef.current = selectedLang;
+      baseContentRef.current = content;
+
+      ExpoSpeechRecognitionModule.start({
+        lang: selectedLang,
+        interimResults: true,
+        continuous: true,
+      });
+    } catch (error) {
+      console.error('Failed to start speech recognition:', error);
+      Alert.alert('Error', 'Unable to start speech-to-text on this device.');
+    }
+  };
 
   const loadData = async () => {
     try {
@@ -120,9 +317,6 @@ export default function NotesScreen() {
     }
   };
 
-  // ----------------------------------
-  // Folder CRUD Handlers
-  // ----------------------------------
   const openCreateFolderModal = () => {
     setEditingFolder(null);
     setFolderNameInput('');
@@ -191,7 +385,6 @@ export default function NotesScreen() {
       const updatedFolders = folders.filter((f) => f.id !== folder.id);
       await saveCustomFoldersToStorage(updatedFolders);
 
-      // Unassign notes in this folder rather than deleting them
       const updatedNotes = notes.map((n) =>
         n.folderId === folder.id ? { ...n, folderId: null } : n
       );
@@ -219,10 +412,11 @@ export default function NotesScreen() {
     }
   };
 
-  // ----------------------------------
-  // Note CRUD Handlers
-  // ----------------------------------
   const handleSaveNote = () => {
+    if (isListening) {
+      stopDictation();
+    }
+
     if (!title.trim() && !content.trim()) {
       if (Platform.OS === 'web') {
         window.alert('Note cannot be empty.');
@@ -300,6 +494,9 @@ export default function NotesScreen() {
   };
 
   const closeModal = () => {
+    if (isListening) {
+      stopDictation();
+    }
     setModalVisible(false);
     setCurrentNoteId(null);
     setTitle('');
@@ -336,7 +533,6 @@ export default function NotesScreen() {
           showsVerticalScrollIndicator={false}
         >
           <View style={styles.contentWrapper}>
-            {/* Header */}
             <View style={styles.headerContainer}>
               <View style={{ flex: 1 }}>
                 <Text style={styles.headerTitle}>My Notes</Text>
@@ -353,14 +549,12 @@ export default function NotesScreen() {
               </View>
             </View>
 
-            {/* Folders Horizontal Bar */}
             <View style={styles.foldersSection}>
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
                 contentContainerStyle={styles.foldersScrollContent}
               >
-                {/* All Notes Tab */}
                 <TouchableOpacity
                   style={[
                     styles.folderChip,
@@ -387,79 +581,69 @@ export default function NotesScreen() {
                   </Text>
                 </TouchableOpacity>
 
-                {/* Predefined & Custom Folders */}
-
-                {/* --- newer */}
-{folders.map((folder) => {
-         const isSelected = selectedFolderId === folder.id;
+                {folders.map((folder) => {
+                  const isSelected = selectedFolderId === folder.id;
                   const count = notes.filter((n) => n.folderId === folder.id).length;
+                  const isFavourites = folder.id === 'favourites';
 
-  // const isSelected = selectedFolderId === folder.id;
-  // const count = tasks.filter((t) => t.folderId === folder.id).length;
-  const isFavourites = folder.id === 'favourites';
+                  return (
+                    <TouchableOpacity
+                      key={folder.id}
+                      style={[
+                        styles.folderChip,
+                        isSelected && styles.folderChipActive,
+                      ]}
+                      onPress={() => setSelectedFolderId(folder.id)}
+                    >
+                      {isFavourites ? (
+                        <Ionicons
+                          name="star"
+                          size={16}
+                          color={isSelected ? COLORS.accentText : COLORS.accent}
+                        />
+                      ) : (
+                        <Text
+                          style={[
+                            styles.folderChipText,
+                            isSelected && styles.folderChipTextActive,
+                          ]}
+                        >
+                          {folder.name} ({count})
+                        </Text>
+                      )}
 
-  return (
-    <TouchableOpacity
-      key={folder.id}
-      style={[
-        styles.folderChip,
-        isSelected && styles.folderChipActive,
-      ]}
-      onPress={() => setSelectedFolderId(folder.id)}
-    >
-      {/* Show ONLY the star icon for Favourites, no text */}
-      {isFavourites ? (
-        <Ionicons
-          name="star"
-          size={16}
-          color={isSelected ? COLORS.accentText : COLORS.accent}
-        />
-      ) : (
-        /* Show text only for all other folders */
-        <Text
-          style={[
-            styles.folderChipText,
-            isSelected && styles.folderChipTextActive,
-          ]}
-        >
-          {folder.name} ({count})
-        </Text>
-      )}
+                      {!folder.isPredefined && (
+                        <View style={styles.folderChipActions}>
+                          <TouchableOpacity
+                            onPress={() => openEditFolderModal(folder)}
+                            hitSlop={6}
+                            style={styles.folderMiniAction}
+                          >
+                            <Ionicons
+                              name="pencil"
+                              size={13}
+                              color={
+                                isSelected ? COLORS.accentText : COLORS.textSecondary
+                              }
+                            />
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            onPress={() => handleDeleteFolder(folder)}
+                            hitSlop={6}
+                            style={styles.folderMiniAction}
+                          >
+                            <Ionicons
+                              name="trash"
+                              size={13}
+                              color={isSelected ? COLORS.accentText : COLORS.danger}
+                            />
+                          </TouchableOpacity>
+                        </View>
+                      )}
+                    </TouchableOpacity>
+                  );
+                })}
 
-      {!folder.isPredefined && (
-        <View style={styles.folderChipActions}>
-          <TouchableOpacity
-            onPress={() => openEditFolderModal(folder)}
-            hitSlop={6}
-            style={styles.folderMiniAction}
-          >
-            <Ionicons
-              name="pencil"
-              size={13}
-              color={
-                isSelected ? COLORS.accentText : COLORS.textSecondary
-              }
-            />
-          </TouchableOpacity>
-          <TouchableOpacity
-            onPress={() => handleDeleteFolder(folder)}
-            hitSlop={6}
-            style={styles.folderMiniAction}
-          >
-            <Ionicons
-              name="trash"
-              size={13}
-              color={isSelected ? COLORS.accentText : COLORS.danger}
-            />
-          </TouchableOpacity>
-        </View>
-      )}
-    </TouchableOpacity>
-  );
-})}
-
-
-                {/* Add Folder Button */}
                 <TouchableOpacity
                   style={styles.addFolderChip}
                   onPress={openCreateFolderModal}
@@ -470,7 +654,6 @@ export default function NotesScreen() {
               </ScrollView>
             </View>
 
-            {/* Search Bar */}
             <View style={styles.searchContainer}>
               <Ionicons
                 name="search"
@@ -496,7 +679,6 @@ export default function NotesScreen() {
               )}
             </View>
 
-            {/* Notes List */}
             {filteredNotes.length === 0 ? (
               <View style={styles.emptyContainer}>
                 <Ionicons
@@ -515,68 +697,59 @@ export default function NotesScreen() {
               </View>
             ) : (
               <View style={styles.listContainer}>
-            
-            {filteredNotes.map((item) => {
-  const assignedFolder = getFolderById(item.folderId);
+                {filteredNotes.map((item) => {
+                  const assignedFolder = getFolderById(item.folderId);
 
-  return (
-    <TouchableOpacity
-      key={item.id}
-      style={styles.noteCard}
-      activeOpacity={0.75}
-      onPress={() => openModalForEdit(item)}
-    >
-      {/* <View style={styles.noteAccentBar} /> */}
-      
-      <View style={styles.noteContentContainer}>
-        <Text style={styles.noteTitle} numberOfLines={1}>
-          {item.title}
-        </Text>
+                  return (
+                    <TouchableOpacity
+                      key={item.id}
+                      style={styles.noteCard}
+                      activeOpacity={0.75}
+                      onPress={() => openModalForEdit(item)}
+                    >
+                      <View style={styles.noteContentContainer}>
+                        <Text style={styles.noteTitle} numberOfLines={1}>
+                          {item.title}
+                        </Text>
 
-        <Text style={styles.noteSnippet} numberOfLines={2}>
-          {item.content}
-        </Text>
-        <Text style={styles.noteDate}>{item.updatedAt}</Text>
-      </View>
+                        <Text style={styles.noteSnippet} numberOfLines={2}>
+                          {item.content}
+                        </Text>
+                        <Text style={styles.noteDate}>{item.updatedAt}</Text>
+                      </View>
 
-      {/* Right Column: Folder Badge placed directly above the Delete Icon */}
-      <View style={styles.noteRightActions}>
-        {assignedFolder ? (
-          <View style={styles.noteFolderBadge}>
-            <Ionicons
-              name={assignedFolder.icon}
-              size={11}
-              color={COLORS.accent}
-            />
-            <Text style={styles.noteFolderBadgeText}>
-              {assignedFolder.name}
-            </Text>
-          </View>
-        ) : (
-          <View style={styles.badgePlaceholder} />
-        )}
+                      <View style={styles.noteRightActions}>
+                        {assignedFolder ? (
+                          <View style={styles.noteFolderBadge}>
+                            <Ionicons
+                              name={assignedFolder.icon}
+                              size={11}
+                              color={COLORS.accent}
+                            />
+                            <Text style={styles.noteFolderBadgeText}>
+                              {assignedFolder.name}
+                            </Text>
+                          </View>
+                        ) : (
+                          <View style={styles.badgePlaceholder} />
+                        )}
 
-        <TouchableOpacity
-          style={styles.deleteButton}
-          onPress={() => handleDeleteNote(item.id)}
-          hitSlop={6}
-        >
-          <Ionicons name="trash-outline" size={20} color={COLORS.danger} />
-        </TouchableOpacity>
-      </View>
-    </TouchableOpacity>
-  );
-})}
+                        <TouchableOpacity
+                          style={styles.deleteButton}
+                          onPress={() => handleDeleteNote(item.id)}
+                          hitSlop={6}
+                        >
+                          <Ionicons name="trash-outline" size={20} color={COLORS.danger} />
+                        </TouchableOpacity>
+                      </View>
+                    </TouchableOpacity>
+                  );
+                })}
               </View>
             )}
-
-
-          
-
           </View>
         </ScrollView>
 
-        {/* Floating Action Button */}
         <TouchableOpacity
           style={styles.fab}
           activeOpacity={0.85}
@@ -598,132 +771,100 @@ export default function NotesScreen() {
           >
             <Pressable style={styles.modalBackdrop} onPress={closeModal} />
 
-            <View style={styles.modalContent}>
+            <View style={[styles.modalContent, { maxHeight: noteModalMaxHeight }]}>
               <View style={styles.sheetHandle} />
 
               <View style={styles.modalHeader}>
                 <Text style={styles.modalHeaderTitle}>
                   {currentNoteId ? 'Edit Note' : 'New Note'}
                 </Text>
-                <TouchableOpacity onPress={closeModal}>
-                  <Ionicons name="close" size={24} color={COLORS.textSecondary} />
-                </TouchableOpacity>
-              </View>
 
-              {/* Folder Selector inside Note Sheet */}
-              {/* <View style={styles.noteFolderSelectorWrapper}>
-                <Text style={styles.folderSelectorLabel}>Folder:</Text>
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.noteFolderPillsRow}
-                >
+                <View style={styles.modalHeaderActions}>
                   <TouchableOpacity
                     style={[
-                      styles.noteFolderPill,
-                      noteFolderId === null && styles.noteFolderPillActive,
+                      styles.micButton,
+                      isListening && styles.micButtonActive,
                     ]}
-                    onPress={() => setNoteFolderId(null)}
+                    onPress={handleToggleDictation}
                   >
+                    <Ionicons
+                      name={isListening ? 'stop' : 'mic'}
+                      size={16}
+                      color={isListening ? COLORS.textPrimary : COLORS.accentText}
+                    />
                     <Text
                       style={[
-                        styles.noteFolderPillText,
-                        noteFolderId === null && styles.noteFolderPillTextActive,
+                        styles.micButtonText,
+                        isListening && styles.micButtonTextActive,
                       ]}
                     >
-                      None
+                      {isListening ? 'Stop' : 'Dictate'}
                     </Text>
                   </TouchableOpacity>
 
-                  {folders.map((folder) => {
-                    const active = noteFolderId === folder.id;
-                    return (
-                      <TouchableOpacity
-                        key={folder.id}
+                  <TouchableOpacity onPress={closeModal}>
+                    <Ionicons name="close" size={24} color={COLORS.textSecondary} />
+                  </TouchableOpacity>
+                </View>
+              </View>
+
+              <View style={styles.folderSelectorWrapper}>
+                <Text style={styles.folderSelectorLabel}>Folder:</Text>
+
+                <View style={styles.folderScrollBounds}>
+                  <HorizontalScrollBar contentContainerStyle={styles.folderPillsRow}>
+                    <TouchableOpacity
+                      style={[
+                        styles.noteFolderPill,
+                        noteFolderId === null && styles.noteFolderPillActive,
+                      ]}
+                      onPress={() => setNoteFolderId(null)}
+                    >
+                      <Text
                         style={[
-                          styles.noteFolderPill,
-                          active && styles.noteFolderPillActive,
+                          styles.noteFolderPillText,
+                          noteFolderId === null && styles.noteFolderPillTextActive,
                         ]}
-                        onPress={() => setNoteFolderId(folder.id)}
                       >
-                        <Ionicons
-                          name={folder.icon}
-                          size={13}
-                          color={active ? COLORS.accentText : COLORS.accent}
-                        />
-                        <Text
+                        None
+                      </Text>
+                    </TouchableOpacity>
+
+                    {folders.map((folder) => {
+                      const active = noteFolderId === folder.id;
+                      const isFavourites = folder.id === 'favourites';
+
+                      return (
+                        <TouchableOpacity
+                          key={folder.id}
                           style={[
-                            styles.noteFolderPillText,
-                            active && styles.noteFolderPillTextActive,
+                            styles.noteFolderPill,
+                            active && styles.noteFolderPillActive,
                           ]}
+                          onPress={() => setNoteFolderId(folder.id)}
                         >
-                          {folder.name}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </ScrollView>
-              </View> */}
-
-{/* newer--- */}
-<View style={styles.folderSelectorWrapper}>
-  <Text style={styles.folderSelectorLabel}>Folder:</Text>
-  
-  <View style={styles.folderScrollBounds}>
-    <HorizontalScrollBar contentContainerStyle={styles.folderPillsRow}>
-      <TouchableOpacity
-        style={[
-          styles.noteFolderPill,
-          noteFolderId === null && styles.noteFolderPillActive,
-        ]}
-        onPress={() => setNoteFolderId(null)}
-      >
-        <Text
-          style={[
-            styles.noteFolderPillText,
-            noteFolderId === null && styles.noteFolderPillTextActive,
-          ]}
-        >
-          None
-        </Text>
-      </TouchableOpacity>
-
-      {folders.map((folder) => {
-        const active = noteFolderId === folder.id;
-        const isFavourites = folder.id === 'favourites';
-
-        return (
-          <TouchableOpacity
-            key={folder.id}
-            style={[
-              styles.noteFolderPill,
-              active && styles.noteFolderPillActive,
-            ]}
-            onPress={() => setNoteFolderId(folder.id)}
-          >
-            {isFavourites ? (
-              <Ionicons
-                name="star"
-                size={13}
-                color={active ? COLORS.accentText : COLORS.accent}
-              />
-            ) : (
-              <Text
-                style={[
-                  styles.noteFolderPillText,
-                  active && styles.noteFolderPillTextActive,
-                ]}
-              >
-                {folder.name}
-              </Text>
-            )}
-          </TouchableOpacity>
-        );
-      })}
-    </HorizontalScrollBar>
-  </View>
-</View>
-
+                          {isFavourites ? (
+                            <Ionicons
+                              name="star"
+                              size={13}
+                              color={active ? COLORS.accentText : COLORS.accent}
+                            />
+                          ) : (
+                            <Text
+                              style={[
+                                styles.noteFolderPillText,
+                                active && styles.noteFolderPillTextActive,
+                              ]}
+                            >
+                              {folder.name}
+                            </Text>
+                          )}
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </HorizontalScrollBar>
+                </View>
+              </View>
 
               <TextInput
                 style={styles.inputTitle}
@@ -734,10 +875,11 @@ export default function NotesScreen() {
               />
 
               <TextInput
-                style={styles.inputBody}
-                placeholder="Start typing your note here..."
+                style={[styles.inputBody, { height: noteBodyHeight }]}
+                placeholder="Start typing or tap Dictate to speak your note..."
                 placeholderTextColor={COLORS.textMuted}
                 multiline
+                scrollEnabled
                 textAlignVertical="top"
                 value={content}
                 onChangeText={setContent}
@@ -814,92 +956,13 @@ export default function NotesScreen() {
 }
 
 const styles = StyleSheet.create({
-  // newer ----
-folderSelectorWrapper: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 14,
-    gap: 10,
-    width: '100%',
-  },
-  folderSelectorLabel: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: COLORS.textSecondary,
-  },
-  folderScrollBounds: {
-    flex: 1,
-    overflow: 'hidden',
-  },
-  folderPillsRow: {
-    gap: 8,
-    alignItems: 'center',
-    paddingRight: 4,
-  },
-// ----
-
-  // --- newer
-noteCard: {
-    flexDirection: 'row',
-    alignItems: 'stretch', // Ensures vertical alignment across items
-    backgroundColor: COLORS.surface,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    overflow: 'hidden',
-
-    marginBottom: 10, 
-    padding: 16,
-  },
-  noteContentContainer: {
-    flex: 1,
-    paddingLeft: 12,
-    paddingRight: 12,
-    justifyContent: 'center',
-  },
-  // Right column aligning the folder badge directly above the delete icon
-  noteRightActions: {
-    alignItems: 'flex-end',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  noteFolderBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.surfaceElevated,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 12,
-    gap: 4,
-  },
-  noteFolderBadgeText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: COLORS.accent,
-  },
-  badgePlaceholder: {
-    height: 18,
-  },
-  deleteButton: {
-    padding: 8,
-    borderRadius: 10,
-    backgroundColor: 'rgba(239, 68, 68, 0.12)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-
-  // =---
-
-
   outerContainer: {
     flex: 1,
     backgroundColor: COLORS.bg,
   },
   scrollContent: {
     paddingTop: 24,
-    paddingBottom: 100,
+    paddingBottom: 120,
   },
   contentWrapper: {
     width: '100%',
@@ -908,24 +971,15 @@ noteCard: {
   },
   headerContainer: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 18,
-    gap: 12,
+    justifyContent: 'space-between',
+    marginBottom: 20,
   },
   headerTitle: {
-    // fontSize: 28,
-    // fontWeight: '800',
-
-    // ---
-    // fontSize: 40,
-    marginTop: 20, 
+    marginTop: 20,
     fontWeight: '400',
-    
     fontFamily: 'serif',
     fontSize: 50,
-    // ---
-
     color: COLORS.textPrimary,
   },
   headerSubtitle: {
@@ -934,9 +988,9 @@ noteCard: {
     marginTop: 4,
   },
   countBadge: {
-    backgroundColor: 'rgba(245, 158, 11, 0.15)',
+    backgroundColor: COLORS.surface,
     borderWidth: 1,
-    borderColor: COLORS.accent,
+    borderColor: COLORS.border,
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 20,
@@ -946,28 +1000,23 @@ noteCard: {
     fontWeight: '700',
     color: COLORS.accent,
   },
-
-  // Folders Bar
   foldersSection: {
-    // marginBottom: 16,
-        marginTop: 12,
-    marginBottom: 20,
+    marginBottom: 16,
   },
   foldersScrollContent: {
     gap: 8,
-    paddingVertical: 2,
-    alignItems: 'center',
+    paddingRight: 16,
   },
   folderChip: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 6,
     backgroundColor: COLORS.surface,
     borderWidth: 1,
     borderColor: COLORS.border,
-    paddingHorizontal: 13,
+    paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 20,
-    gap: 6,
   },
   folderChipActive: {
     backgroundColor: COLORS.accent,
@@ -976,7 +1025,7 @@ noteCard: {
   folderChipText: {
     fontSize: 13,
     fontWeight: '700',
-    color: COLORS.textPrimary,
+    color: COLORS.textSecondary,
   },
   folderChipTextActive: {
     color: COLORS.accentText,
@@ -984,11 +1033,8 @@ noteCard: {
   folderChipActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginLeft: 4,
-    paddingLeft: 6,
-    borderLeftWidth: 1,
-    borderLeftColor: 'rgba(255,255,255,0.18)',
     gap: 6,
+    marginLeft: 4,
   },
   folderMiniAction: {
     padding: 2,
@@ -996,22 +1042,19 @@ noteCard: {
   addFolderChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(245, 158, 11, 0.1)',
+    gap: 4,
+    backgroundColor: COLORS.surfaceElevated,
     borderWidth: 1,
-    borderStyle: 'dashed',
-    borderColor: COLORS.accent,
-    paddingHorizontal: 13,
+    borderColor: COLORS.border,
+    paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 20,
-    gap: 4,
   },
   addFolderChipText: {
     fontSize: 13,
     fontWeight: '700',
     color: COLORS.accent,
   },
-
-  // Search Bar
   searchContainer: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1020,10 +1063,8 @@ noteCard: {
     borderColor: COLORS.border,
     borderRadius: 12,
     paddingHorizontal: 14,
-    height: 48,
-
-    marginTop: 10, 
-    marginBottom: 30,
+    paddingVertical: 10,
+    marginBottom: 20,
   },
   searchIcon: {
     marginRight: 10,
@@ -1038,83 +1079,44 @@ noteCard: {
       } as any,
     }),
   },
-
-  // Empty & Notes List
   emptyContainer: {
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 64,
-    // backgroundColor: COLORS.surface,
-    // borderRadius: 16,
-    // borderWidth: 1,
-    // borderColor: COLORS.border,
+    paddingVertical: 60,
+    gap: 8,
   },
   emptyText: {
     fontSize: 18,
     fontWeight: '700',
     color: COLORS.textPrimary,
-    marginTop: 14,
+    marginTop: 8,
   },
   emptySubtext: {
     fontSize: 14,
     color: COLORS.textSecondary,
-    marginTop: 6,
   },
   listContainer: {
-    gap: 14,
+    gap: 12,
   },
-
-
-  // noteCard: {
-  //   flexDirection: 'row',
-  //   alignItems: 'center',
-  //   backgroundColor: COLORS.surface,
-  //   borderRadius: 14,
-  //   borderWidth: 1,
-  //   borderColor: COLORS.border,
-  //   padding: 16,
-  //   overflow: 'hidden',
-  // },
-  noteAccentBar: {
-    width: 4,
-    height: '100%',
-    backgroundColor: COLORS.accent,
-    borderRadius: 2,
-    marginRight: 14,
-  },
-  // noteContentContainer: {
-  //   flex: 1,
-  //   paddingRight: 12,
-  // },
-  noteTopMetaRow: {
+  noteCard: {
     flexDirection: 'row',
-    alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 8,
-    marginBottom: 4,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 14,
+    padding: 16,
+  },
+  noteContentContainer: {
+    flex: 1,
+    marginRight: 12,
   },
   noteTitle: {
-    flex: 1,
     fontSize: 17,
     fontWeight: '700',
     color: COLORS.textPrimary,
+    marginBottom: 4,
   },
-  // noteFolderBadge: {
-  //   flexDirection: 'row',
-  //   alignItems: 'center',
-  //   backgroundColor: COLORS.surfaceElevated,
-  //   borderWidth: 1,
-  //   borderColor: COLORS.border,
-  //   paddingHorizontal: 8,
-  //   paddingVertical: 3,
-  //   borderRadius: 12,
-  //   gap: 4,
-  // },
-  // noteFolderBadgeText: {
-  //   fontSize: 11,
-  //   fontWeight: '700',
-  //   color: COLORS.accent,
-  // },
   noteSnippet: {
     fontSize: 14,
     color: COLORS.textSecondary,
@@ -1123,54 +1125,71 @@ noteCard: {
   },
   noteDate: {
     fontSize: 12,
-    color: COLORS.accent,
-    fontWeight: '600',
+    color: COLORS.textMuted,
   },
-  // deleteButton: {
-  //   padding: 8,
-  //   borderRadius: 10,
-  //   backgroundColor: 'rgba(239, 68, 68, 0.12)',
-  // },
+  noteRightActions: {
+    alignItems: 'flex-end',
+    justifyContent: 'space-between',
+  },
+  noteFolderBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: COLORS.surfaceElevated,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+  },
+  noteFolderBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: COLORS.accent,
+  },
+  badgePlaceholder: {
+    height: 22,
+  },
+  deleteButton: {
+    padding: 4,
+  },
   fab: {
     position: 'absolute',
     right: 24,
     bottom: 28,
-    width: 58,
-    height: 58,
-    borderRadius: 29,
+    width: 56,
+    height: 56,
+    borderRadius: 28,
     backgroundColor: COLORS.accent,
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: COLORS.accent,
-    shadowOffset: { width: 0, height: 4 },
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 6 },
     shadowOpacity: 0.35,
-    shadowRadius: 8,
-    elevation: 6,
+    shadowRadius: 10,
+    elevation: 8,
   },
-
-  // Bottom Sheet Overlays
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.72)',
+    backgroundColor: 'rgba(0, 0, 0, 0.75)',
     justifyContent: 'flex-end',
   },
   modalBackdrop: {
-    flex: 1,
+    ...StyleSheet.absoluteFill,
   },
   modalContent: {
     backgroundColor: COLORS.surface,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     borderTopWidth: 1,
-    borderLeftWidth: 1,
-    borderRightWidth: 1,
     borderColor: COLORS.border,
-    paddingHorizontal: 22,
+    paddingHorizontal: 20,
     paddingTop: 12,
-    paddingBottom: Platform.OS === 'ios' ? 34 : 24,
+    paddingBottom: Platform.OS === 'ios' ? 32 : 20,
     width: '100%',
     maxWidth: 800,
     alignSelf: 'center',
+    overflow: 'hidden',
   },
   sheetHandle: {
     width: 40,
@@ -1178,7 +1197,7 @@ noteCard: {
     borderRadius: 2,
     backgroundColor: COLORS.border,
     alignSelf: 'center',
-    marginBottom: 14,
+    marginBottom: 12,
   },
   modalHeader: {
     flexDirection: 'row',
@@ -1191,33 +1210,60 @@ noteCard: {
     fontWeight: '800',
     color: COLORS.textPrimary,
   },
-
-  // Folder selector inside Note modal
-  noteFolderSelectorWrapper: {
+  modalHeaderActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 14,
-    gap: 10,
+    gap: 12,
   },
-  // folderSelectorLabel: {
-  //   fontSize: 13,
-  //   fontWeight: '700',
-  //   color: COLORS.textSecondary,
-  // },
-  noteFolderPillsRow: {
+  micButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: COLORS.accent,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 18,
+  },
+  micButtonActive: {
+    backgroundColor: COLORS.danger,
+  },
+  micButtonText: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: COLORS.accentText,
+  },
+  micButtonTextActive: {
+    color: COLORS.textPrimary,
+  },
+  folderSelectorWrapper: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 12,
+    gap: 8,
+  },
+  folderSelectorLabel: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: COLORS.textSecondary,
+  },
+  folderScrollBounds: {
+    flex: 1,
+    minWidth: 0,
+  },
+  folderPillsRow: {
     gap: 8,
     alignItems: 'center',
   },
   noteFolderPill: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 4,
     backgroundColor: COLORS.surfaceElevated,
     borderWidth: 1,
     borderColor: COLORS.border,
-    paddingHorizontal: 10,
+    paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 16,
-    gap: 5,
   },
   noteFolderPillActive: {
     backgroundColor: COLORS.accent,
@@ -1231,18 +1277,17 @@ noteCard: {
   noteFolderPillTextActive: {
     color: COLORS.accentText,
   },
-
   inputTitle: {
     backgroundColor: COLORS.surfaceElevated,
     borderWidth: 1,
     borderColor: COLORS.border,
-    borderRadius: 10,
+    borderRadius: 12,
     paddingHorizontal: 14,
     paddingVertical: 12,
     fontSize: 16,
     fontWeight: '700',
     color: COLORS.textPrimary,
-    marginBottom: 14,
+    marginBottom: 12,
     ...Platform.select({
       web: {
         outlineStyle: 'none',
@@ -1250,16 +1295,17 @@ noteCard: {
     }),
   },
   inputBody: {
+    flexShrink: 1,
     backgroundColor: COLORS.surfaceElevated,
     borderWidth: 1,
     borderColor: COLORS.border,
-    borderRadius: 10,
+    borderRadius: 12,
     paddingHorizontal: 14,
     paddingVertical: 12,
     fontSize: 15,
     color: COLORS.textPrimary,
-    minHeight: 150,
-    marginBottom: 20,
+    lineHeight: 22,
+    marginBottom: 16,
     ...Platform.select({
       web: {
         outlineStyle: 'none',
@@ -1268,26 +1314,28 @@ noteCard: {
   },
   modalFooter: {
     flexDirection: 'row',
-    justifyContent: 'flex-end',
     gap: 12,
   },
   cancelButton: {
-    paddingHorizontal: 18,
-    paddingVertical: 12,
-    borderRadius: 10,
+    flex: 1,
+    backgroundColor: COLORS.surfaceElevated,
     borderWidth: 1,
     borderColor: COLORS.border,
+    paddingVertical: 14,
+    borderRadius: 12,
+    alignItems: 'center',
   },
   cancelButtonText: {
-    color: COLORS.textSecondary,
+    color: COLORS.textPrimary,
     fontWeight: '700',
     fontSize: 15,
   },
   saveButton: {
+    flex: 1,
     backgroundColor: COLORS.accent,
-    paddingHorizontal: 22,
-    paddingVertical: 12,
-    borderRadius: 10,
+    paddingVertical: 14,
+    borderRadius: 12,
+    alignItems: 'center',
   },
   saveButtonText: {
     color: COLORS.accentText,
@@ -1295,3 +1343,4 @@ noteCard: {
     fontSize: 15,
   },
 });
+

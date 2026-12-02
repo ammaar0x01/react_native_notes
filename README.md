@@ -1,8 +1,8 @@
 # Notes 
 
 - Started:                 2026-11-17
-- Updated:                 2026-11-19
-- Version (development):   0.4
+- Updated:                 2026-12-02
+- Version (development):   0.5
 - Version (release):       1.1.0
 - Status:                  work-in-progress
 ---
@@ -24,13 +24,6 @@
 ![Tasks View](/public/screenshots/desktop2.png) 
 ![Links View](/public/screenshots/desktop3.png) 
 
-
-### Mobile App
-| Landing Page | Notes & Tasks | 
-| :---: | :---: | 
-| ![Landing Page](/public/screenshots/phone1.jpeg) | ![Notes & Tasks](/public/screenshots/phone2.jpeg) |
-
-![Links & Settings](/public/screenshots/phone3.jpeg) 
 ---
 
 

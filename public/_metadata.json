@@ -3,9 +3,9 @@
   "app_type": "cross-platform; (Web-app and Android app)",
 
   "started": "2026-11-17",
-  "updated": "2026-11-20",
+  "updated": "2026-12-02",
   "status": "work-in-progress",
-  "dev_version": "0.4",
+  "dev_version": "0.5",
   "release_version": "1.1.0",
 
   "notes": ["Expo version: 57", "Sitemap URL: http://localhost:8081/_sitemap"],
@@ -22,12 +22,19 @@
 
   "updates": {
     "1": {
-      "date": "2026-11-21",
+      "date": "2026-12-02",
       "release_version": "1.1.0", 
 
-      "additions": [""],
-      "improvements": [""],
-      "removals": [""],
+      "additions": [
+        "added a links section to the settings page", 
+        "added STT feature to web and phone versions"
+      ],
+      "improvements": [
+        "improved the modal to add or edit a note"
+      ],
+      "removals": [
+        "Removed splash screen"
+      ],
       "other": [""]
     },
 
