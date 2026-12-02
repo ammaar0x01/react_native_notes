@@ -2,8 +2,8 @@
 
 - Started:                 2026-11-17
 - Updated:                 2026-12-02
-- Version (development):   0.5
-- Version (release):       1.1.0
+- Version (development):   0.6
+- Version (release):       1.2.0
 - Status:                  work-in-progress
 ---
 
