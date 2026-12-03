@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   StyleSheet,
   Text,
@@ -16,7 +16,10 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Head from 'expo-router/head';
+import { useFocusEffect } from 'expo-router';
+
 import { LinkifiedText, HorizontalScrollBar } from '@/components/text-helpers';
+// ======================================
 
 const TASKS_STORAGE_KEY = '@tasks_app_data';
 const TASK_FOLDERS_STORAGE_KEY = '@tasks_app_folders';
@@ -78,9 +81,16 @@ export default function TasksScreen() {
   const { width } = useWindowDimensions();
   const horizontalPadding = width >= 768 ? 40 : 20;
 
-  useEffect(() => {
-    loadData();
-  }, []);
+  // useEffect(() => {
+  //   loadData();
+  // }, []);
+
+  // newer---
+      useFocusEffect(
+      useCallback(() => {
+        loadData();
+      }, [])
+    );
 
   const loadData = async () => {
     try {
@@ -350,7 +360,7 @@ export default function TasksScreen() {
         >
           <View style={styles.contentWrapper}>
             {/* Header */}
-            <View style={styles.headerContainer}>
+            {/* <View style={styles.headerContainer}>
               <View style={{ flex: 1 }}>
                 <Text style={styles.headerTitle}>My Tasks</Text>
                 <Text style={styles.headerSubtitle}>
@@ -375,7 +385,37 @@ export default function TasksScreen() {
                   </Text>
                 </View>
               </View>
+            </View> */}
+
+{/* ---newer */}
+{/* Header */}
+            <View style={styles.headerContainer}>
+              <View style={styles.headerTitleGroup}>
+                <Text style={styles.headerTitle}>My Tasks</Text>
+                <Text style={styles.headerSubtitle}>
+                  Plan and track your tasks
+                </Text>
+              </View>
+
+              <View style={styles.headerRightActions}>
+                <View style={styles.countBadge}>
+                  <Text style={styles.taskCount}>
+                    {completedInView}/{filteredTasks.length} done
+                  </Text>
+                </View>
+
+                {completedInView > 0 && (
+                  <TouchableOpacity
+                    style={styles.clearCompletedBtn}
+                    onPress={handleClearCompleted}
+                  >
+                    <Ionicons name="checkmark-done" size={14} color={COLORS.textSecondary} />
+                    <Text style={styles.clearCompletedText}>Clear done</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
             </View>
+
 
             {/* Folders Horizontal Bar (Supports mouse-wheel horizontal scroll on web) */}
             <View style={styles.foldersSection}>
@@ -932,6 +972,65 @@ folderSelectorWrapper: {
     alignItems: 'center',
     paddingRight: 4,
   },
+
+  headerContainer: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 12,
+    marginBottom: 20,
+  },
+  headerTitleGroup: {
+    flex: 1,
+    minWidth: 0,
+  },
+  headerTitle: {
+    marginTop: 20,
+    fontWeight: '400',
+    fontFamily: 'serif',
+    fontSize: 50,
+    lineHeight: 54,
+    color: COLORS.textPrimary,
+  },
+  headerSubtitle: {
+    fontSize: 14,
+    color: COLORS.textSecondary,
+    marginTop: 4,
+  },
+  headerRightActions: {
+    alignItems: 'flex-end',
+    gap: 8,
+    marginTop: 24,
+  },
+  countBadge: {
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 20,
+  },
+  taskCount: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: COLORS.accent,
+  },
+  clearCompletedBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: COLORS.surfaceElevated,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 16,
+  },
+  clearCompletedText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.textSecondary,
+  },
 // ----
 
   outerContainer: {
@@ -947,65 +1046,65 @@ folderSelectorWrapper: {
     maxWidth: 800,
     alignSelf: 'center',
   },
-  headerContainer: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 18,
-    gap: 12,
-  },
-  headerTitle: {
-    // fontSize: 28,
-    // fontWeight: '800',
+  // headerContainer: {
+  //   flexDirection: 'row',
+  //   justifyContent: 'space-between',
+  //   alignItems: 'center',
+  //   marginBottom: 18,
+  //   gap: 12,
+  // },
+  // headerTitle: {
+  //   // fontSize: 28,
+  //   // fontWeight: '800',
 
-    // ---
-     marginTop: 20, 
-    fontWeight: '400',
-    fontFamily: 'serif',
-    fontSize: 50,
-    // ---
+  //   // ---
+  //    marginTop: 20, 
+  //   fontWeight: '400',
+  //   fontFamily: 'serif',
+  //   fontSize: 50,
+  //   // ---
 
-    color: COLORS.textPrimary,
-  },
-  headerSubtitle: {
-    fontSize: 14,
-    color: COLORS.textSecondary,
-    marginTop: 4,
-  },
-  headerRightActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  clearCompletedBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 20,
-    gap: 4,
-  },
-  clearCompletedText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: COLORS.textSecondary,
-  },
-  countBadge: {
-    backgroundColor: 'rgba(245, 158, 11, 0.15)',
-    borderWidth: 1,
-    borderColor: COLORS.accent,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 20,
-  },
-  taskCount: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: COLORS.accent,
-  },
+  //   color: COLORS.textPrimary,
+  // },
+  // headerSubtitle: {
+  //   fontSize: 14,
+  //   color: COLORS.textSecondary,
+  //   marginTop: 4,
+  // },
+  // headerRightActions: {
+  //   flexDirection: 'row',
+  //   alignItems: 'center',
+  //   gap: 8,
+  // },
+  // clearCompletedBtn: {
+  //   flexDirection: 'row',
+  //   alignItems: 'center',
+  //   backgroundColor: COLORS.surface,
+  //   borderWidth: 1,
+  //   borderColor: COLORS.border,
+  //   paddingHorizontal: 10,
+  //   paddingVertical: 6,
+  //   borderRadius: 20,
+  //   gap: 4,
+  // },
+  // clearCompletedText: {
+  //   fontSize: 12,
+  //   fontWeight: '600',
+  //   color: COLORS.textSecondary,
+  // },
+  // countBadge: {
+  //   backgroundColor: 'rgba(245, 158, 11, 0.15)',
+  //   borderWidth: 1,
+  //   borderColor: COLORS.accent,
+  //   paddingHorizontal: 12,
+  //   paddingVertical: 6,
+  //   borderRadius: 20,
+  // },
+  // taskCount: {
+  //   fontSize: 13,
+  //   fontWeight: '700',
+  //   color: COLORS.accent,
+  // },
  foldersSection: {
     marginTop: 12,
     marginBottom: 20,

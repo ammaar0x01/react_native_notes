@@ -57,7 +57,8 @@ export default function WeeklyBackupModal({
       <View style={styles.overlay}>
         <View style={styles.card}>
           <View style={styles.iconBadge}>
-            <Ionicons name="cloud-download-outline" size={26} color={COLORS.accent} />
+            {/* <Ionicons name="cloud-download-outline" size={26} color={COLORS.accent} /> */}
+            <Ionicons name="download-outline" size={26} color={COLORS.accent} />
           </View>
 
           <Text style={styles.title}>Weekly Backup Reminder</Text>
@@ -83,12 +84,12 @@ export default function WeeklyBackupModal({
                 <ActivityIndicator size="small" color={COLORS.accentText} />
               ) : (
                 <>
-                  <Ionicons
+                  {/* <Ionicons
                     name="download-outline"
                     size={16}
                     color={COLORS.accentText}
                     style={{ marginRight: 6 }}
-                  />
+                  /> */}
                   <Text style={styles.downloadButtonText}>Download JSON</Text>
                 </>
               )}

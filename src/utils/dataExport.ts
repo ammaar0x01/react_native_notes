@@ -21,7 +21,7 @@ export interface BackupData {
 
 export interface BackupFile {
   app: "notes";
-  version: "1.0.0";
+  version: "1.2.0";
   exportDate: string;
   data: Record<string, unknown>;
 }
@@ -40,18 +40,35 @@ export const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 const stamp = new Date().toISOString().slice(0, 10);
+
 export const EXPORT_FILE_NAME = `notes_${stamp}.json`;
 
 /**
 - Helper to normalize any list of items so their IDs are sequential integers starting at 1.
 - Also preserves folderId mapping (converting string folder references or keeping them intact).
  */
-const normalizeItemIds = <T extends Record<string, unknown>>(items: unknown[]): T[] => {
+// const normalizeItemsKeepIds = <T extends Record<string, unknown>>(items: unknown[]): T[] => {
+//   return items.map((item, index) => {
+//     if (!isRecord(item)) return item as T;
+//     return {
+//       ...item,
+//       id: index + 1,
+//     };
+//   }) as T[];
+// };
+
+// replacement
+const normalizeItemsKeepIds = <T extends Record<string, unknown>>(items: unknown[]): T[] => {
   return items.map((item, index) => {
     if (!isRecord(item)) return item as T;
+    const rawId = item.id;
+    const id =
+      typeof rawId === "string" || typeof rawId === "number"
+        ? String(rawId)
+        : String(index + 1);
     return {
       ...item,
-      id: index + 1,
+      id,
     };
   }) as T[];
 };
@@ -70,16 +87,16 @@ const normalizeItemIds = <T extends Record<string, unknown>>(items: unknown[]): 
 export const createBackupFile = (data: BackupData): BackupFile => {
   return {
     app: "notes",
-    version: "1.0.0",
+    version: "1.2.0",
     exportDate: new Date().toISOString(),
     data: {
       username: data.username ?? null,
-      notes: normalizeItemIds(data.notes),
-      tasks: normalizeItemIds(data.tasks),
-      links: normalizeItemIds(data.links),
-      noteFolders: normalizeItemIds(data.noteFolders),
-      taskFolders: normalizeItemIds(data.taskFolders),
-      linkFolders: normalizeItemIds(data.linkFolders),
+      notes: normalizeItemsKeepIds(data.notes),
+      tasks: normalizeItemsKeepIds(data.tasks),
+      links: normalizeItemsKeepIds(data.links),
+      noteFolders: normalizeItemsKeepIds(data.noteFolders),
+      taskFolders: normalizeItemsKeepIds(data.taskFolders),
+      linkFolders: normalizeItemsKeepIds(data.linkFolders),
     },
   };
 };
@@ -121,42 +138,42 @@ export const normalizeImport = (parsed: unknown): ImportData => {
     if (!Array.isArray(source.notes)) {
       throw new Error("The backup contains invalid notes data.");
     }
-    data.notes = normalizeItemIds(source.notes);
+    data.notes = normalizeItemsKeepIds(source.notes);
   }
 
   if ("tasks" in source && source.tasks !== null) {
     if (!Array.isArray(source.tasks)) {
       throw new Error("The backup contains invalid tasks data.");
     }
-    data.tasks = normalizeItemIds(source.tasks);
+    data.tasks = normalizeItemsKeepIds(source.tasks);
   }
 
   if ("links" in source && source.links !== null) {
     if (!Array.isArray(source.links)) {
       throw new Error("The backup contains invalid links data.");
     }
-    data.links = normalizeItemIds(source.links);
+    data.links = normalizeItemsKeepIds(source.links);
   }
 
   if ("noteFolders" in source && source.noteFolders !== null) {
     if (!Array.isArray(source.noteFolders)) {
       throw new Error("The backup contains invalid note folders data.");
     }
-    data.noteFolders = normalizeItemIds(source.noteFolders);
+    data.noteFolders = normalizeItemsKeepIds(source.noteFolders);
   }
 
   if ("taskFolders" in source && source.taskFolders !== null) {
     if (!Array.isArray(source.taskFolders)) {
       throw new Error("The backup contains invalid task folders data.");
     }
-    data.taskFolders = normalizeItemIds(source.taskFolders);
+    data.taskFolders = normalizeItemsKeepIds(source.taskFolders);
   }
 
   if ("linkFolders" in source && source.linkFolders !== null) {
     if (!Array.isArray(source.linkFolders)) {
       throw new Error("The backup contains invalid link folders data.");
     }
-    data.linkFolders = normalizeItemIds(source.linkFolders);
+    data.linkFolders = normalizeItemsKeepIds(source.linkFolders);
   }
 
   return data;

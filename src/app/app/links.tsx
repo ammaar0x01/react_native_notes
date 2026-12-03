@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   StyleSheet,
   Text,
@@ -17,7 +17,10 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Head from 'expo-router/head';
+import { useFocusEffect } from 'expo-router';
+
 import { HorizontalScrollBar } from '@/components/text-helpers';
+// ====================================
 
 const LINKS_STORAGE_KEY = '@links_app_data';
 const LINK_FOLDERS_STORAGE_KEY = '@links_app_folders';
@@ -75,9 +78,16 @@ export default function LinksScreen() {
   const { width } = useWindowDimensions();
   const horizontalPadding = width >= 768 ? 40 : 20;
 
-  useEffect(() => {
-    loadData();
-  }, []);
+  // useEffect(() => {
+  //   loadData();
+  // }, []);
+
+   // newer---
+    useFocusEffect(
+    useCallback(() => {
+      loadData();
+    }, [])
+  );
 
   const loadData = async () => {
     try {
@@ -288,15 +298,32 @@ export default function LinksScreen() {
   };
 
   const filteredLinks = links.filter((item) => {
-    const matchesFolder =
-      selectedFolderId === 'all' || item.folderId === selectedFolderId;
+    // const matchesFolder =
+    //   selectedFolderId === 'all' || item.folderId === selectedFolderId;
+
+      // newer
+      const matchesFolder =
+  selectedFolderId === 'all' ||
+  (
+    selectedFolderId === 'none'
+    ? !item.folderId
+    : String(item.folderId) === String(selectedFolderId)
+  );
+
+
     const matchesSearch =
       item.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
       item.url.toLowerCase().includes(searchQuery.toLowerCase());
     return matchesFolder && matchesSearch;
   });
 
-  const getFolderById = (id?: string | null) => folders.find((f) => f.id === id);
+  // const getFolderById = (id?: string | null) => folders.find((f) => f.id === id);
+  // newer
+  const getFolderById = (id?: string | number | null) =>
+    id == null 
+      ? undefined 
+      : folders.find((f) => String(f.id) === String(id));
+
   const activeFolderObj = folders.find((f) => f.id === selectedFolderId);
 
   return (
