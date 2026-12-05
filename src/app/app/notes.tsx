@@ -2103,6 +2103,8 @@ export default function NotesScreen() {
               )}
             </View>
 
+            {/* Notes List */}
+
             {filteredNotes.length === 0 ? (
               <View style={styles.emptyContainer}>
                 <Ionicons
@@ -2532,6 +2534,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: COLORS.border,
     borderRadius: 14,
+    
+    marginBottom: 5, 
     padding: 16,
   },
   noteContentContainer: {

@@ -1223,7 +1223,7 @@ folderSelectorWrapper: {
     borderWidth: 1,
     borderColor: COLORS.border,
 
-    marginBottom: 10, 
+    marginBottom: 5, 
     padding: 16,
   },
   taskCardCompleted: {
